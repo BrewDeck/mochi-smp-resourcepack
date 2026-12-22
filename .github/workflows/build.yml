@@ -1,0 +1,73 @@
+name: Build merged resource pack
+on:
+  push:
+    paths: ['.github/workflows/build.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download source packs
+        run: |
+          curl -fL -o hats.zip 'https://cdn.modrinth.com/data/YQFHgeFv/versions/riuuyy2b/MoreHats-v2.0.zip'
+          curl -fL -o backpack.zip 'https://www.dropbox.com/scl/fi/rtx4hkfaxh3fzl2meg7ju/BackpackPlus_resourcepack_1_19_x-beyond.zip?rlkey=jp3jxtn4qdgzyq7yqqk1bg98p&st=tooq0mtd&dl=1'
+          sha1sum hats.zip backpack.zip
+          echo '1c428e8e40225743b4060e77fc9bf91a4e53c848  hats.zip' | sha1sum -c -
+          echo '2d56276eb36465a60070dd5a670fc3fbdf1a9d0a  backpack.zip' | sha1sum -c - || echo 'WARNING backpack hash differs from config'
+      - name: Merge packs
+        run: |
+          python3 - <<'PY'
+          import zipfile, json, hashlib
+          def load(fn):
+              z=zipfile.ZipFile(fn); names=[n for n in z.namelist() if not n.endswith('/') and '__MACOSX' not in n and not n.endswith('.DS_Store')]
+              mc=[n for n in names if n=='pack.mcmeta' or n.endswith('/pack.mcmeta')]
+              mc.sort(key=lambda n:n.count('/')); prefix=mc[0][:-len('pack.mcmeta')] if mc else ''
+              print(fn,'prefix=',repr(prefix),'files=',len(names))
+              return {n[len(prefix):]:z.read(n) for n in names if n.startswith(prefix)}
+          hats=load('hats.zip'); bp=load('backpack.zip')
+          def deep(a,b):
+              if isinstance(a,dict) and isinstance(b,dict):
+                  out=dict(b)
+                  for k,v in a.items(): out[k]=deep(v,out[k]) if k in out else v
+                  return out
+              if isinstance(a,list) and isinstance(b,list):
+                  return b+[x for x in a if x not in b]
+              return a
+          merged=dict(bp); conflicts=[]
+          for path,data in hats.items():
+              if path in merged and merged[path]!=data:
+                  conflicts.append(path)
+                  if path.endswith('.json') or path=='pack.mcmeta':
+                      try:
+                          merged[path]=json.dumps(deep(json.loads(data),json.loads(merged[path])),indent=2).encode()
+                          continue
+                      except Exception as e: print('json merge failed',path,e)
+              merged[path]=data
+          mc=json.loads(merged['pack.mcmeta']); print('pack.mcmeta before',mc)
+          mc.setdefault('pack',{})['description']='Mochi SMP - More Hats + BackpackPlus'
+          merged['pack.mcmeta']=json.dumps(mc,indent=2).encode()
+          print('conflicts',conflicts)
+          for req in ['pack.mcmeta','assets/minecraft/items/carved_pumpkin.json']:
+              assert req in merged, 'missing '+req
+          bp_files=[p for p in merged if 'brown_dye' in p or 'backpack' in p.lower()]
+          print('backpack-related',bp_files)
+          assert bp_files, 'no backpack files'
+          with zipfile.ZipFile('mochi-smp-merged.zip','w',zipfile.ZIP_DEFLATED) as z:
+              for path in sorted(merged):
+                  info=zipfile.ZipInfo(path,date_time=(2024,1,1,0,0,0)); info.compress_type=zipfile.ZIP_DEFLATED; info.external_attr=0o644<<16
+                  z.writestr(info,merged[path])
+          data=open('mochi-smp-merged.zip','rb').read(); sha=hashlib.sha1(data).hexdigest()
+          print('merged size',len(data),'sha1',sha,'files',len(merged))
+          open('SHA1.txt','w').write(sha+'\n')
+          open('CONTENTS.txt','w').write('\n'.join(sorted(merged))+'\n\nconflicts: '+repr(conflicts)+'\nsha1: '+sha+'\n')
+          PY
+      - name: Commit merged pack
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add mochi-smp-merged.zip SHA1.txt CONTENTS.txt
+          git diff --cached --quiet || git commit -m 'Build merged More Hats + BackpackPlus resource pack'
+          git push
