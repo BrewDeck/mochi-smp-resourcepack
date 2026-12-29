@@ -1,0 +1,79 @@
+name: Build PhoneDive IPA
+on:
+  push:
+    branches: [mobile-dive-build]
+    paths: ['.github/workflows/build-phonedive.yml']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - name: Select Xcode 27.3 if present
+        run: |
+          ls /Applications | grep -i xcode || true
+          for d in /Applications/Xcode_27.3.app /Applications/Xcode_27.3.0.app /Applications/Xcode_27.3_beta.app; do
+            if [ -d "$d" ]; then sudo xcode-select -s "$d/Contents/Developer"; break; fi
+          done
+          xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain
+      - name: Clone PhoneDive
+        run: git clone --depth 1 https://github.com/tamtom/phonedive phonedive
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Install Rust 1.95.0
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.95.0
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup target add --toolchain 1.95.0 aarch64-apple-ios aarch64-apple-ios-sim
+          rustc --version
+      - name: Prepare
+        working-directory: phonedive/ios
+        run: |
+          set -o pipefail
+          cp Config/Local.xcconfig.example Config/Local.xcconfig
+          sed -i '' 's/com.yourname.phonedive/com.yousef.phonedive/; s/YOUR_TEAM_ID//' Config/Local.xcconfig
+          python3 Scripts/bootstrap.py 2>&1 | tee ../../prepare.log
+          export RUSTUP_TOOLCHAIN=1.95.0
+          bash Scripts/build-native.sh 2>&1 | tee -a ../../prepare.log
+          bash Scripts/prepare-webrtc.sh 2>&1 | tee -a ../../prepare.log
+          xcodegen generate --spec project.yml 2>&1 | tee -a ../../prepare.log
+          ls
+      - name: Build unsigned
+        working-directory: phonedive/ios
+        run: |
+          set -o pipefail
+          xcodebuild -project PhoneDive.xcodeproj \
+            -scheme PhoneDive -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" \
+            EXPANDED_CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee ../../build.log
+      - name: Package IPA
+        run: |
+          APP=$(find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 2 -name '*.app' | head -1)
+          echo "App: $APP"
+          test -n "$APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry PhoneDive.ipa Payload
+          ls -lh PhoneDive.ipa
+      - name: Publish IPA as release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="phonedive-ipa-${{ github.run_number }}"
+          gh release create "$TAG" PhoneDive.ipa --repo "${{ github.repository }}" --title "PhoneDive IPA (unsigned)" --notes "Unsigned PhoneDive IPA built on GitHub Actions." --target mobile-dive-build || gh release upload "$TAG" PhoneDive.ipa --repo "${{ github.repository }}" --clobber
+      - name: Publish logs on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="phonedive-logs-${{ github.run_number }}"
+          tail -c 200000 build.log > build-tail.log 2>/dev/null || true
+          tail -c 100000 prepare.log > prepare-tail.log 2>/dev/null || true
+          gh release create "$TAG" build-tail.log prepare-tail.log --repo "${{ github.repository }}" --title "PhoneDive build logs (failed)" --notes "Tail of logs for failed run ${{ github.run_id }}." --target mobile-dive-build || gh release upload "$TAG" build-tail.log prepare-tail.log --repo "${{ github.repository }}" --clobber
