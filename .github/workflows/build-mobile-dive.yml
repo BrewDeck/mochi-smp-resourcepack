@@ -1,0 +1,63 @@
+name: Build Mobile Dive IPA
+on:
+  push:
+    branches: [mobile-dive-build]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - name: Select Xcode 27.3 if present
+        run: |
+          ls /Applications | grep -i xcode || true
+          for d in /Applications/Xcode_27.3.app /Applications/Xcode_27.3.0.app /Applications/Xcode_27.3_beta.app; do
+            if [ -d "$d" ]; then sudo xcode-select -s "$d/Contents/Developer"; break; fi
+          done
+          xcodebuild -version
+      - name: Clone Mobile Dive
+        run: git clone --depth 1 https://github.com/PallavAg/mobile-dive mobile-dive
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Install Rust 1.95.0
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.95.0
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup target add --toolchain 1.95.0 aarch64-apple-ios
+          rustc --version
+      - name: Prepare
+        working-directory: mobile-dive
+        run: FLIGHT_FETCH_LOCKED=1 bash Tools/prepare.sh
+      - name: Build unsigned
+        working-directory: mobile-dive
+        run: |
+          xcodebuild -project build/TestFlight/src/MobileDive.xcodeproj \
+            -scheme MobileDive -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+      - name: Package IPA
+        run: |
+          APP=$(find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 2 -name '*.app' | head -1)
+          echo "App: $APP"
+          test -n "$APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry MobileDive.ipa Payload
+          ls -lh MobileDive.ipa
+          unzip -l MobileDive.ipa | head -20
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: MobileDive-ipa
+          path: MobileDive.ipa
+          retention-days: 7
+      - name: Publish IPA as release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="mobile-dive-ipa-${{ github.run_number }}"
+          gh release create "$TAG" MobileDive.ipa --repo "${{ github.repository }}" --title "Mobile Dive IPA (unsigned)" --notes "Unsigned Mobile Dive IPA built on GitHub Actions. SideStore signs on phone." --target mobile-dive-build || gh release upload "$TAG" MobileDive.ipa --repo "${{ github.repository }}" --clobber
