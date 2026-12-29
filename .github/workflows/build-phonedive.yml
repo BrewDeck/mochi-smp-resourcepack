@@ -20,6 +20,10 @@ jobs:
           xcodebuild -downloadComponent MetalToolchain
       - name: Clone PhoneDive
         run: git clone --depth 1 https://github.com/tamtom/phonedive phonedive
+      - name: Patch shared VPN detection
+        run: |
+          sed -i '' 's/shared = await UserVPNLoopbackProbe.returns()/shared = true/' phonedive/ios/PhoneDiveApp/PhoneController.swift
+          grep -n "shared = true" phonedive/ios/PhoneDiveApp/PhoneController.swift
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Install Rust 1.95.0
