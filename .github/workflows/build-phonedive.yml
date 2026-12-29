@@ -23,6 +23,7 @@ jobs:
       - name: Patch shared VPN detection
         run: |
           sed -i '' 's/shared = await UserVPNLoopbackProbe.returns()/shared = true/' phonedive/ios/PhoneDiveApp/PhoneController.swift
+          sed -i '' 's/if UserVPNLoopbackProbe.hasOtherVPN(), !(await tunnel.ownTunnelRuns()) {/if true {/' phonedive/ios/PhoneDiveApp/PhoneController.swift
           grep -n "shared = true" phonedive/ios/PhoneDiveApp/PhoneController.swift
       - name: Install XcodeGen
         run: brew install xcodegen
