@@ -29,16 +29,19 @@ jobs:
           rustc --version
       - name: Prepare
         working-directory: mobile-dive
-        run: FLIGHT_FETCH_LOCKED=1 bash Tools/prepare.sh
+        run: FLIGHT_FETCH_LOCKED=1 bash Tools/prepare.sh 2>&1 | tee ../prepare.log; test ${PIPESTATUS[0]} -eq 0
       - name: Build unsigned
         working-directory: mobile-dive
         run: |
+          set -o pipefail
           xcodebuild -project build/TestFlight/src/MobileDive.xcodeproj \
             -scheme MobileDive -configuration Release \
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build
+            CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" \
+            EXPANDED_CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee ../build.log
       - name: Package IPA
         run: |
           APP=$(find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 2 -name '*.app' | head -1)
@@ -61,3 +64,12 @@ jobs:
         run: |
           TAG="mobile-dive-ipa-${{ github.run_number }}"
           gh release create "$TAG" MobileDive.ipa --repo "${{ github.repository }}" --title "Mobile Dive IPA (unsigned)" --notes "Unsigned Mobile Dive IPA built on GitHub Actions. SideStore signs on phone." --target mobile-dive-build || gh release upload "$TAG" MobileDive.ipa --repo "${{ github.repository }}" --clobber
+      - name: Publish logs on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="mobile-dive-logs-${{ github.run_number }}"
+          tail -c 200000 build.log > build-tail.log 2>/dev/null || true
+          tail -c 50000 prepare.log > prepare-tail.log 2>/dev/null || true
+          gh release create "$TAG" build-tail.log prepare-tail.log --repo "${{ github.repository }}" --title "Mobile Dive build logs (failed)" --notes "Tail of prepare/build logs for failed run ${{ github.run_id }}." --target mobile-dive-build || gh release upload "$TAG" build-tail.log prepare-tail.log --repo "${{ github.repository }}" --clobber
