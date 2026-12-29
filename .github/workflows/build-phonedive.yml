@@ -45,7 +45,7 @@ jobs:
         working-directory: phonedive/ios
         run: |
           set -o pipefail
-          xcodebuild -project PhoneDive.xcodeproj \
+          xcodebuild -project PhoneDive.xcodeproj -skipMacroValidation \
             -scheme PhoneDive -configuration Release \
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
