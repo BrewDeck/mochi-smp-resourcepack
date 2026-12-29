@@ -16,6 +16,7 @@ jobs:
             if [ -d "$d" ]; then sudo xcode-select -s "$d/Contents/Developer"; break; fi
           done
           xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain
       - name: Clone Mobile Dive
         run: git clone --depth 1 https://github.com/PallavAg/mobile-dive mobile-dive
       - name: Install XcodeGen
